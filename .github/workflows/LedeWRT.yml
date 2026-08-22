@@ -129,7 +129,7 @@ jobs:
             .ccache
             staging_dir/host*
             staging_dir/toolchain-*
-          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}-binutils240fix1
+          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}-binutils240-k66fix1
           restore-keys: |
             ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-
             
@@ -188,6 +188,33 @@ jobs:
             make defconfig
             echo "[fix] 已强制 BINUTILS_VERSION=2.40 (qualcommax/aarch64)"
             grep BINUTILS .config || true
+          fi
+
+          # ====== qualcommax 暂切回 6.6 内核，规避 6.12 + NSS PPP 编译失败 ======
+          # 现象：linux-6.12.103 drivers/net/ppp/ppp_generic.c:3741 error: 'struct ppp' has no member named 'stats64'
+          # 原因：lede 的 qualcommax/Makefile 已切 KERNEL_PATCHVER:=6.12，但 qca-nss-ecm PPPoE 补丁
+          #       (0600-2-qca-nss-ecm-support-PPPOE-offload.patch) 仍按 6.6 的 struct ppp{ stats64 } 编写，
+          #       6.12 上游已重构 ppp stats，补丁未同步，导致编译必败。x86 等目标不受影响。
+          # 修复：仅对 qualcommax 强制使用 testing 6.6 内核（官方保留 KERNEL_TESTING_PATCHVER:=6.6），
+          #       待上游 NSS 补丁适配 6.12 后再切回。实现为 .config 开 CONFIG_TESTING_KERNEL=y。
+          if grep -q 'CONFIG_TARGET_qualcommax' .config; then
+            # 优先用 OpenWrt 官方的 testing-kernel 开关，兼容性最好
+            if grep -q 'CONFIG_TESTING_KERNEL' .config; then
+              sed -i 's/^# CONFIG_TESTING_KERNEL is not set/CONFIG_TESTING_KERNEL=y/' .config
+              grep -q '^CONFIG_TESTING_KERNEL=y' .config || echo 'CONFIG_TESTING_KERNEL=y' >> .config
+            else
+              echo 'CONFIG_TESTING_KERNEL=y' >> .config
+            fi
+            # 兜底：若符号名不同，直接改 Makefile（checkout 的 lede 源码在 $GITHUB_WORKSPACE）
+            if [ -f target/linux/qualcommax/Makefile ]; then
+              sed -i 's/^KERNEL_PATCHVER:=6\.12/KERNEL_PATCHVER:=6.6/' target/linux/qualcommax/Makefile || true
+              sed -i 's/^KERNEL_TESTING_PATCHVER:=6\.6/KERNEL_TESTING_PATCHVER:=6.12/' target/linux/qualcommax/Makefile || true
+              echo "[fix] qualcommax Makefile 已切 KERNEL_PATCHVER:=6.6"
+              grep -E 'KERNEL_PATCHVER|KERNEL_TESTING' target/linux/qualcommax/Makefile || true
+            fi
+            make defconfig
+            echo "[fix] qualcommax 已强制 CONFIG_TESTING_KERNEL=y (6.6)"
+            grep -E 'TESTING_KERNEL|LINUX_6_' .config | head -20 || true
           fi
           
           # ====== 后置修补与网络配置 ======
