@@ -129,7 +129,7 @@ jobs:
             .ccache
             staging_dir/host*
             staging_dir/toolchain-*
-          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}
+          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}-binutils240fix1
           restore-keys: |
             ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-
             
@@ -170,6 +170,25 @@ jobs:
           
           # ======================== 固件定制部分结束 ========================
           make defconfig
+
+          # ====== 强制降级 binutils 2.42 -> 2.40，修复 musl/readelf off64_t 编译失败 ======
+          # 现象：toolchain/binutils 阶段 readelf.c: unknown type name 'off64_t' / fseeko64
+          # 原因：binutils-2.42 在 -I staging_dir/toolchain-.../musl/include 污染 host 编译时，
+          #       未定义 _LARGEFILE64_SOURCE 导致 off64_t 缺失；lede 上游切 2.42 后 Ubuntu 22.04 必现。
+          # 修复：aarch64/qualcommax 固定 2.40（社区验证最稳）；为避免缓存里残留 2.42 的 toolchain，同时清理旧 build_dir
+          if grep -q 'CONFIG_TARGET_qualcommax\|CONFIG_TARGET_armvirt\|CONFIG_TARGET_aarch64' .config; then
+            sed -i 's/^# CONFIG_BINUTILS_VERSION_2_40 is not set/CONFIG_BINUTILS_VERSION_2_40=y/' .config
+            sed -i 's/^CONFIG_BINUTILS_VERSION_2_42=y/# CONFIG_BINUTILS_VERSION_2_42 is not set/' .config
+            sed -i 's/^CONFIG_BINUTILS_VERSION_2_43=y/# CONFIG_BINUTILS_VERSION_2_43 is not set/' .config
+            sed -i 's/^CONFIG_BINUTILS_VERSION="[^"]*"/CONFIG_BINUTILS_VERSION="2.40"/' .config
+            grep -q '^CONFIG_BINUTILS_VERSION_2_40=y' .config || echo 'CONFIG_BINUTILS_VERSION_2_40=y' >> .config
+            grep -q '^CONFIG_BINUTILS_VERSION="2.40"' .config || echo 'CONFIG_BINUTILS_VERSION="2.40"' >> .config
+            # 清理可能被缓存还原的旧版 binutils 构建目录，避免 ccache/toolchain 缓存导致仍编 2.42
+            rm -rf build_dir/toolchain-*/binutils-2.4[23]* 2>/dev/null || true
+            make defconfig
+            echo "[fix] 已强制 BINUTILS_VERSION=2.40 (qualcommax/aarch64)"
+            grep BINUTILS .config || true
+          fi
           
           # ====== 后置修补与网络配置 ======
           chmod +x local_repo/scripts/post_config.sh
