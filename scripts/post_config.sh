@@ -83,4 +83,74 @@ UCIDEFAULT
   chmod +x "$UCI_DEFAULTS_DIR/99-mtwifi-init"
 fi
 
+# ====== 京东云 IPQ60xx 无线转发性能优化 (RE-CS-02 / RE-SS-01) ======
+if [ "$DEVICE_MODEL" = "京东云 IPQ60xx RE-CS-02" ] || [ "$DEVICE_MODEL" = "京东云 IPQ60xx RE-SS-01" ]; then
+  # --- 1) sysctl 优化：RPS/RFS、Buffer、BBR、NSS 友好 ---
+  mkdir -p ./package/base-files/files/etc/sysctl.d
+  cat > ./package/base-files/files/etc/sysctl.d/99-ipq60xx-wireless.conf <<'SYSCTL'
+# IPQ6010 四核 A53，无线三频高并发，RPS/RFS 把软中断分散到多核
+net.core.rps_sock_flow_entries=32768
+net.core.netdev_max_backlog=4096
+net.core.rmem_max=16777216
+net.core.wmem_max=16777216
+net.core.optmem_max=8192
+net.ipv4.tcp_rmem=4096 87380 16777216
+net.ipv4.tcp_wmem=4096 65536 16777216
+net.ipv4.tcp_congestion_control=bbr
+net.ipv4.tcp_notsent_lowat=16384
+# conntrack 适中，1G内存不宜过大
+net.netfilter.nf_conntrack_max=32768
+# NSS ECM 满载时避免 drop 过早
+net.ipv4.tcp_slow_start_after_idle=0
+# bridge/nat 加速相关
+net.bridge.bridge-nf-call-iptables=0
+net.bridge.bridge-nf-call-ip6tables=0
+SYSCTL
+
+  # --- 2) IRQ 亲和 + RPS 静态绑定 (首次启动执行) ---
+  UCI_DEFAULTS_DIR=./package/base-files/files/etc/uci-defaults
+  mkdir -p "$UCI_DEFAULTS_DIR"
+  cat > "$UCI_DEFAULTS_DIR/98-ipq60xx-rps-irq" <<'UCI99'
+#!/bin/sh
+# irqbalance 已装则启用，否则手工绑定
+if [ -x /etc/init.d/irqbalance ]; then
+  /etc/init.d/irqbalance enable 2>/dev/null
+fi
+# RPS: 把 eth0/eth1/wlan* 的 rx-queue 绑到 4 核 (f=1111b)
+for netdev in eth0 eth1 wlan0 wlan1 wlan2 2>/dev/null; do
+  for q in /sys/class/net/$netdev/queues/rx-*/rps_cpus 2>/dev/null; do
+    echo f > "$q" 2>/dev/null
+    echo 4096 > "${q%rps_cpus}rps_flow_cnt" 2>/dev/null
+  done
+  # XPS: 发队列同样分散
+  for q in /sys/class/net/$netdev/queues/tx-*/xps_cpus 2>/dev/null; do
+    echo f > "$q" 2>/dev/null
+  done
+done
+# ath11k 中断手工亲和 (兜底，若 irqbalance 未生效)
+i=0
+for irq in $(grep -l "ath11k\|qcom-pcie\|nss" /proc/interrupts 2>/dev/null | head -1); do :; done
+for f in /proc/irq/*/smp_affinity 2>/dev/null; do
+  # 轮询绑定 1->2->4->8
+  case $((i % 4)) in 0) echo 1 > "$f" 2>/dev/null;; 1) echo 2 > "$f" 2>/dev/null;; 2) echo 4 > "$f" 2>/dev/null;; 3) echo 8 > "$f" 2>/dev/null;; esac
+  i=$((i+1))
+done
+exit 0
+UCI99
+  chmod +x "$UCI_DEFAULTS_DIR/98-ipq60xx-rps-irq"
+
+  # --- 3) 关闭 bridge netfilter，重压时无线->有线转发少走 iptables ---
+  # 已在 sysctl 中设置，同时在 firewall uci-defaults 中兼容
+  mkdir -p ./package/base-files/files/etc/uci-defaults
+  cat > ./package/base-files/files/etc/uci-defaults/97-ipq60xx-firewall <<'FW99'
+#!/bin/sh
+uci set firewall.@defaults[0].flow_offloading='0' 2>/dev/null
+# NSS ECM 已接管，不开软件 offload
+uci set firewall.@defaults[0].flow_offloading_hw='0' 2>/dev/null
+uci commit firewall 2>/dev/null
+exit 0
+FW99
+  chmod +x ./package/base-files/files/etc/uci-defaults/97-ipq60xx-firewall
+fi
+
 
