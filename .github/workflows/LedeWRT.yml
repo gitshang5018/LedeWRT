@@ -238,7 +238,25 @@ jobs:
           # fail-fast：并行编译失败即失败。旧的 `|| make -j1 V=s` 单线程
           # 全量回退只会撞 6 小时上限超时、还掩盖首个错误（2026-12-31
           # IPQ60xx 两机型实证）。V=s 让失败包的真实报错直接进日志定位。
-          make -j$(nproc) V=s
+          # IPQ60xx 冷缓存（ccache/toolchain 缓存被淘汰）全量编译超过
+          # GitHub job 6 小时上限，被取消时 actions/cache 的 post 保存被
+          # 跳过，下一轮还是冷启动（2027-01-01 实证：下载约 1.5h +
+          # 编译 4h13 未完被取消）。给 IPQ60xx 编译设 210 分钟护栏，
+          # 超时主动失败，后面的显式缓存保存步骤把 ccache/toolchain/dl
+          # 存下来，下一轮热缓存编译在 6h 内完成。其他机型不设护栏。
+          if echo "$DEVICE_MODEL" | grep -q IPQ60xx; then
+            rc=0
+            timeout -k 2m 210m make -j$(nproc) V=s || rc=$?
+            if [ "$rc" -eq 124 ]; then
+              echo "::error::IPQ60xx 编译超过 210 分钟护栏主动停止，保存缓存后下一轮热缓存重编（不是编译错误）"
+              exit 1
+            elif [ "$rc" -ne 0 ]; then
+              echo "::error::编译失败，退出码 $rc，首个 ERROR 见上方日志"
+              exit "$rc"
+            fi
+          else
+            make -j$(nproc) V=s
+          fi
           echo "======================="
           echo "磁盘空间使用情况:"
           echo "======================="
@@ -247,7 +265,29 @@ jobs:
           du -h --max-depth=1 ./ --exclude=build_dir --exclude=bin
           du -h --max-depth=1 ./build_dir
           du -h --max-depth=1 ./bin
-          
+
+      # 编译失败/超时护栏触发时显式保存缓存：actions/cache 的 post 保存
+      # 在 job 被取消时被跳过，冷缓存永远存不下来。key 带 warm 后缀，
+      # 仍匹配 restore-keys 前缀，下一轮自动取最新一份。dl 两机型内容
+      # 相同，key 只带 lede hash，先存的赢、后存的报错跳过。
+      - name: 保存编译缓存（IPQ60xx 失败时）
+        if: failure() && contains(env.DEVICE_MODEL, 'IPQ60xx')
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .ccache
+            staging_dir/host*
+            staging_dir/toolchain-*
+          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}-binutils240-ipq60xxopt1-warm${{ github.run_id }}
+      - name: 保存下载缓存（IPQ60xx 失败时）
+        if: failure() && contains(env.DEVICE_MODEL, 'IPQ60xx')
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: dl
+          key: ${{ runner.os }}-build-cache-openwrt-dl-${{ hashFiles('**/feeds.conf.default') }}-warm${{ steps.set-prefix.outputs.lede_hash }}
+
       - name: 整理打包文件
         run: |
           mkdir -p ./artifact/package
