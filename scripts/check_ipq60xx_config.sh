@@ -20,7 +20,6 @@ REQUIRED=(
   CONFIG_PACKAGE_kmod-qca-nss-drv-bridge-mgr
   CONFIG_PACKAGE_kmod-qca-nss-drv-vlan-mgr
   CONFIG_PACKAGE_kmod-qca-nss-ecm
-  CONFIG_PACKAGE_kmod-qca-mcs
   CONFIG_NSS_DRV_WIFI_ENABLE
   CONFIG_NSS_DRV_BRIDGE_ENABLE
   CONFIG_NSS_DRV_VLAN_ENABLE
@@ -50,6 +49,9 @@ REQUIRED=(
 # 真正的不变量是 fw4 flow_offloading 关闭、NSS ECM 接管，由下面对
 # post_config 的检查保证（97-ipq60xx-firewall 首次启动置 0）。
 FORBIDDEN=(
+  # kmod-qca-mcs：2026-12-31 上游 6.18 内核下编译失败，暂时禁止；
+  # 上游修复、实编通过后再从禁止名单移除并加回两机型 config
+  CONFIG_PACKAGE_kmod-qca-mcs
   CONFIG_PACKAGE_luci-app-turboacc
   CONFIG_PACKAGE_luci-app-zram
   CONFIG_PACKAGE_qca-nss-ecm

@@ -235,7 +235,10 @@ jobs:
           ./local_repo/scripts/patch_mtwifi_luci.sh
       - name: 编译固件
         run: |
-          make -j$(nproc) || make -j1 V=s
+          # fail-fast：并行编译失败即失败。旧的 `|| make -j1 V=s` 单线程
+          # 全量回退只会撞 6 小时上限超时、还掩盖首个错误（2026-12-31
+          # IPQ60xx 两机型实证）。V=s 让失败包的真实报错直接进日志定位。
+          make -j$(nproc) V=s
           echo "======================="
           echo "磁盘空间使用情况:"
           echo "======================="
