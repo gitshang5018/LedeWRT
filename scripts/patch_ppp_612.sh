@@ -1,21 +1,23 @@
 #!/bin/bash
 set -e
-# Sync QCA NSS ECM PPPoE offload patch for Linux 6.12
-# Upstream 6.12 removed struct ppp { stats64 } -> pcpu_sw_netstats via dev->tstats
-# This script rewrites target/linux/qualcommax/patches-6.12/0600-2-*.patch in place
-
-PATCH="target/linux/qualcommax/patches-6.12/0600-2-qca-nss-ecm-support-PPPOE-offload.patch"
+# Sync QCA NSS ECM PPPoE offload patch for Linux 6.12+
+# Upstream 6.12 removed struct ppp { stats64 } -> pcpu_sw_netstats via dev->tstats.
+# 2026-12 核对：上游 patches-6.12 与 patches-6.18 的 0600-2 均已自带 tstats 形态，
+# 本脚本现在是防回归检查：哪个目录的补丁若退回 stats64，就原地重写；已修复则跳过。
+for PATCH in \
+  target/linux/qualcommax/patches-6.12/0600-2-qca-nss-ecm-support-PPPOE-offload.patch \
+  target/linux/qualcommax/patches-6.18/0600-2-qca-nss-ecm-support-PPPOE-offload.patch; do
 if [ ! -f "$PATCH" ]; then
   echo "[ppp612] skip: $PATCH not found"
-  exit 0
+  continue
 fi
 if grep -q "this_cpu_ptr(dev->tstats)" "$PATCH"; then
-  echo "[ppp612] already fixed"
-  exit 0
+  echo "[ppp612] already fixed: $PATCH"
+  continue
 fi
 if ! grep -q "ppp->stats64" "$PATCH"; then
-  echo "[ppp612] no stats64 reference, nothing to do"
-  exit 0
+  echo "[ppp612] no stats64 reference, nothing to do: $PATCH"
+  continue
 fi
 
 echo "[ppp612] fixing $PATCH for Linux 6.12"
@@ -117,5 +119,6 @@ assert "this_cpu_ptr(dev->tstats)" in text2, "tstats not injected!"
 print("[ppp612] verify OK")
 PYEOF
 
-echo "[ppp612] done"
+echo "[ppp612] done: $PATCH"
 grep -n "ppp_update_stats\|tstats\|WRITE_ONCE" "$PATCH" | head -20 || true
+done

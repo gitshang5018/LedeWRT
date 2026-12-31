@@ -129,7 +129,7 @@ jobs:
             .ccache
             staging_dir/host*
             staging_dir/toolchain-*
-          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}-binutils240-ppp612fix1
+          key: ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-${{ steps.set-prefix.outputs.lede_hash }}-binutils240-ipq60xxopt1
           restore-keys: |
             ${{ runner.os }}-wrtbuild-${{ steps.set-prefix.outputs.prefix }}-
             
@@ -190,38 +190,29 @@ jobs:
             grep BINUTILS .config || true
           fi
 
-          # ====== 同步 6.12 上游 PPP stats 重构：修复 NSS ECM PPPoE 补丁编译失败 ======
-          # 现象：linux-6.12 drivers/net/ppp/ppp_generic.c: error: 'struct ppp' has no member named 'stats64'
-          # 原因：lede 的 0600-2-qca-nss-ecm-support-PPPOE-offload.patch 仍按 6.6 的 struct ppp{ stats64 } 编写，
-          #       新增的 ppp_update_stats() 里用 ppp->stats64 + ppp_xmit_lock/ppp_recv_lock；
-          #       6.12 上游已重构为 pcpu_sw_netstats (dev->tstats) + dev_sw_netstats_* + WRITE_ONCE(last_xmit/recv)，
-          #       并移除 stats64 字段，补丁未同步导致 qualcommax 在 6.12 上编译必败。
-          # 修复：原地重写 0600-2 补丁内的 ppp_update_stats 实现为 6.12 形态；保留 6.12 内核，不再回退 6.6。
-          #       同时清理旧的 6.6 回退残留（若缓存/工作区曾被改过 Makefile，改回 6.12）。
-          if [ -f target/linux/qualcommax/Makefile ]; then
-            # 若之前被回退过，改回 6.12
-            sed -i 's/^KERNEL_PATCHVER:=6\.6/KERNEL_PATCHVER:=6.12/' target/linux/qualcommax/Makefile || true
-            sed -i 's/^KERNEL_TESTING_PATCHVER:=6\.12/KERNEL_TESTING_PATCHVER:=6.6/' target/linux/qualcommax/Makefile || true
-            grep -E 'KERNEL_PATCHVER|KERNEL_TESTING' target/linux/qualcommax/Makefile || true
-          fi
+          # ====== qualcommax 内核版本：跟随上游，不再强制改写 ======
+          # 历史：2026-08 上游 qualcommax 切 6.12 时 NSS PPP 补丁未同步，本仓库做过
+          # 回退 6.6 / 重写补丁等处理。2026-12 核对：上游 KERNEL_PATCHVER 已是 6.18
+          # (testing 6.12)，且 patches-6.12/6.18 的 0600-2 均已自带 tstats 形态。
+          # 旧的 sed 改写 (testing 6.12->6.6) 现在只会改坏配置，删除；
+          # patch_ppp_612.sh 保留为防回归检查（已修复时自动跳过）。
           if grep -q 'CONFIG_TARGET_qualcommax' .config; then
-            # 确保不在 testing 6.6 上（若 .config 曾被改过）
-            sed -i 's/^CONFIG_TESTING_KERNEL=y/# CONFIG_TESTING_KERNEL is not set/' .config || true
-            make defconfig
+            grep -E 'KERNEL_PATCHVER|KERNEL_TESTING' target/linux/qualcommax/Makefile || true
+            grep -E '^CONFIG_LINUX_6_|^CONFIG_TESTING_KERNEL' .config || true
           fi
-          # 执行 6.12 适配补丁（幂等，对非 qualcommax/已修复时自动跳过）
           chmod +x local_repo/scripts/patch_ppp_612.sh
           ./local_repo/scripts/patch_ppp_612.sh
-          # 若 qualcommax，重跑 defconfig 打印内核版本确认
-          if grep -q 'CONFIG_TARGET_qualcommax' .config; then
-            echo "[fix] qualcommax PPP 6.12 patch 已同步"
-            grep -E 'LINUX_6_|TESTING_KERNEL|KERNEL_PATCHVER' .config 2>/dev/null | head -20 || true
-            [ -f target/linux/qualcommax/Makefile ] && grep -E 'KERNEL_PATCHVER|KERNEL_TESTING' target/linux/qualcommax/Makefile | head -10 || true
-          fi
-          
+
           # ====== 后置修补与网络配置 ======
           chmod +x local_repo/scripts/post_config.sh
           ./local_repo/scripts/post_config.sh "$DEVICE_MODEL"
+      - name: 注入 AeroWrt 并校验 IPQ60xx 配置（仅 IPQ60xx）
+        if: contains(env.DEVICE_MODEL, 'IPQ60xx')
+        run: |
+          chmod +x local_repo/scripts/install_aerowrt.sh local_repo/scripts/check_ipq60xx_config.sh
+          ./local_repo/scripts/install_aerowrt.sh
+          # defconfig 静默丢弃失效符号是已知坑：关键符号没活过 defconfig 就让编译失败
+          ./local_repo/scripts/check_ipq60xx_config.sh --defconfig .config
       - name: 注入预编译 Node.js（仅 x86_64）
         run: |
           chmod +x local_repo/scripts/patch_node_prebuilt.sh
