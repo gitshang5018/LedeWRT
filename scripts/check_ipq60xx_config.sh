@@ -44,12 +44,16 @@ REQUIRED=(
 )
 
 # 必须不存在的符号：死符号（feed 里已无此包）与 NSS 冲突的软件分载
+# 注意 kmod-nft-offload 不在此列：LEDE 的 firewall4 Makefile 硬依赖
+# +kmod-nft-offload，配置写 not set 也会被 select 拉回（2026-12-31 两机型
+# CI 实证），禁止它等于禁止 firewall4。模块在固件里不等于启用分载；
+# 真正的不变量是 fw4 flow_offloading 关闭、NSS ECM 接管，由下面对
+# post_config 的检查保证（97-ipq60xx-firewall 首次启动置 0）。
 FORBIDDEN=(
   CONFIG_PACKAGE_luci-app-turboacc
   CONFIG_PACKAGE_luci-app-zram
   CONFIG_PACKAGE_qca-nss-ecm
   CONFIG_PACKAGE_kmod-ipt-offload
-  CONFIG_PACKAGE_kmod-nft-offload
   CONFIG_PACKAGE_kmod-shortcut-fe
   CONFIG_PACKAGE_kmod-shortcut-fe-cm
 )
@@ -76,6 +80,11 @@ if [ "${1:-}" = "--defconfig" ]; then
   [ -x files/usr/bin/aerowrt ] || err "files/usr/bin/aerowrt 不存在或不可执行（AeroWrt 未注入）"
   grep -q "option enabled '0'" files/etc/config/aerowrt 2>/dev/null \
     || err "AeroWrt 默认不是关闭状态"
+  # kmod-nft-offload 被 firewall4 硬依赖带入固件，靠首次启动关分载保证 NSS 独占
+  grep -q "flow_offloading='0'" package/base-files/files/etc/uci-defaults/97-ipq60xx-firewall 2>/dev/null \
+    || err "97-ipq60xx-firewall 未关闭 flow_offloading（与 NSS ECM 冲突）"
+  grep -q "flow_offloading_hw='0'" package/base-files/files/etc/uci-defaults/97-ipq60xx-firewall 2>/dev/null \
+    || err "97-ipq60xx-firewall 未关闭 flow_offloading_hw"
   [ "$FAIL" -eq 0 ] && ok "defconfig 合同全部满足"
   exit "$FAIL"
 fi
@@ -121,6 +130,8 @@ grep -q '/etc/init.d/ipq60xx-rps' "$PC" || err "post_config 缺持久化 RPS ini
 grep -q '98-ipq60xx-rps-irq' "$PC" && err "post_config 还有旧的一次性 RPS 脚本"
 grep -q 'smp_affinity' "$PC" && err "post_config 还有全 IRQ 手工绑定（与 irqbalance 冲突）"
 grep -q 'nf_conntrack_max=' "$PC" && err "post_config 与 qca-nss-ecm 重复写 conntrack_max"
+grep -q "flow_offloading='0'" "$PC" || err "post_config 未关闭 fw4 flow_offloading（kmod-nft-offload 在固件里，必须靠它保证 NSS 独占）"
+grep -q "flow_offloading_hw='0'" "$PC" || err "post_config 未关闭 fw4 flow_offloading_hw"
 
 
 # OTA 在线更新：脚本存在、型号映射正确、校验门禁齐全、workflow 上传 sha256sums
