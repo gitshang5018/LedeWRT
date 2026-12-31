@@ -122,5 +122,28 @@ grep -q '98-ipq60xx-rps-irq' "$PC" && err "post_config 还有旧的一次性 RPS
 grep -q 'smp_affinity' "$PC" && err "post_config 还有全 IRQ 手工绑定（与 irqbalance 冲突）"
 grep -q 'nf_conntrack_max=' "$PC" && err "post_config 与 qca-nss-ecm 重复写 conntrack_max"
 
+
+# OTA 在线更新：脚本存在、型号映射正确、校验门禁齐全、workflow 上传 sha256sums
+OTA="$ROOT/ota/wrt-update"
+[ -f "$OTA" ] || err "ota/wrt-update 不存在"
+if [ -f "$OTA" ]; then
+  grep -q 'jdcloud,re-cs-02) MODEL="IPQ60xx-RE-CS-02"' "$OTA" || err "OTA 型号映射 RE-CS-02 不对"
+  grep -q 'jdcloud,re-ss-01) MODEL="IPQ60xx-RE-SS-01"' "$OTA" || err "OTA 型号映射 RE-SS-01 不对"
+  grep -q 'gehua,ghl-r-001)  MODEL="MT7621"' "$OTA" || err "OTA 型号映射 MT7621 不对"
+  grep -q 'sha256sum' "$OTA" || err "OTA 缺 sha256 校验门禁"
+  grep -q 'sysupgrade -T' "$OTA" || err "OTA 缺 sysupgrade -T 门禁"
+  grep -q 'gitshang5018/LedeWRT' "$OTA" || err "OTA 默认仓库不对"
+fi
+INST_OTA="$ROOT/scripts/install_ota.sh"
+[ -f "$INST_OTA" ] || err "scripts/install_ota.sh 不存在"
+if [ -f "$INST_OTA" ]; then
+  grep -q '"京东云 IPQ60xx RE-CS-02") MODEL="IPQ60xx-RE-CS-02"' "$INST_OTA" || err "install_ota 映射 RE-CS-02 不对"
+  grep -q '"京东云 IPQ60xx RE-SS-01") MODEL="IPQ60xx-RE-SS-01"' "$INST_OTA" || err "install_ota 映射 RE-SS-01 不对"
+  grep -q 'wrt-release' "$INST_OTA" || err "install_ota 未注入 /etc/wrt-release"
+fi
+grep -q 'install_ota.sh' "$ROOT/.github/workflows/LedeWRT.yml" || err "workflow 未调用 install_ota.sh"
+grep -q 'sha256sum \* > sha256sums' "$ROOT/.github/workflows/LedeWRT.yml" || err "workflow 未生成 sha256sums 随 Release 上传"
+grep -q '^CONFIG_PACKAGE_ca-bundle=y' "$ROOT/configs/base.config" || err "base.config 缺 ca-bundle（OTA https 下载需要）"
+
 [ "$FAIL" -eq 0 ] && ok "IPQ60xx 配置合同全部满足"
 exit "$FAIL"

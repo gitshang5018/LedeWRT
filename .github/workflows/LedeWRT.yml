@@ -206,6 +206,11 @@ jobs:
           # ====== 后置修补与网络配置 ======
           chmod +x local_repo/scripts/post_config.sh
           ./local_repo/scripts/post_config.sh "$DEVICE_MODEL"
+      - name: 注入在线更新 OTA（IPQ60xx / MT7621）
+        if: contains(env.DEVICE_MODEL, 'IPQ60xx') || contains(env.DEVICE_MODEL, 'MT7621')
+        run: |
+          chmod +x local_repo/scripts/install_ota.sh
+          ./local_repo/scripts/install_ota.sh "$DEVICE_MODEL"
       - name: 注入 AeroWrt 并校验 IPQ60xx 配置（仅 IPQ60xx）
         if: contains(env.DEVICE_MODEL, 'IPQ60xx')
         run: |
@@ -250,6 +255,9 @@ jobs:
           cp -rf $(find ./bin/targets/ -type f -name "*.buildinfo" -o -name "*.manifest") ./artifact/buildinfo/
           # 收集固件镜像到 firmware 目录（用于 Release 上传）
           cp -rf $(find ./bin/targets/ -type f -name "*.img.gz" -o -name "*.bin" -o -name "*.img" -o -name "*.ubi") ./artifact/firmware/ 2>/dev/null || true
+          cp -rf $(find ./bin/targets/ -type f -name "*.manifest") ./artifact/firmware/ 2>/dev/null || true
+          # OTA 校验门禁：Release 必须带 sha256sums，路由器下载后先验哈希才刷
+          (cd ./artifact/firmware && sha256sum * > sha256sums && cat sha256sums)
 
       - name: 生成 Release 标签
         id: tag
