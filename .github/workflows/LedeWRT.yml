@@ -269,10 +269,35 @@ jobs:
           du -h --max-depth=1 ./build_dir
           du -h --max-depth=1 ./bin
 
+      - name: 整理打包文件
+        run: |
+          mkdir -p ./artifact/package
+          mkdir -p ./artifact/buildinfo
+          mkdir -p ./artifact/firmware
+          mkdir -p ./bin/packages ./bin/targets
+          find ./bin/targets/ -type d -name "packages" -exec rm -rf {} +
+          # 上游已切 apk 包格式（2027-01-01 RE-SS-01 编译成功后死在
+          # 只找 *.ipk、find 为空 cp 缺操作数）：ipk/apk 都收，且用
+          # find -exec 保证空集时是 no-op 而不是 cp 报错。
+          find ./bin/packages/ -type f \( -name "*.ipk" -o -name "*.apk" \) -exec cp -f {} ./artifact/package/ \;
+          find ./bin/targets/ -type f \( -name "*.buildinfo" -o -name "*.manifest" \) -exec cp -f {} ./artifact/buildinfo/ \;
+          # 收集固件镜像到 firmware 目录（用于 Release 上传）
+          find ./bin/targets/ -type f \( -name "*.img.gz" -o -name "*.bin" -o -name "*.img" -o -name "*.ubi" -o -name "*.manifest" \) -exec cp -f {} ./artifact/firmware/ \;
+          # OTA 校验门禁：Release 必须带 sha256sums，路由器下载后先验哈希才刷；
+          # firmware 为空说明没编出镜像，明确报错而不是 sha256sum * 含糊失败
+          if [ -z "$(ls -A ./artifact/firmware/)" ]; then
+            echo "::error::artifact/firmware 为空，未找到固件镜像"
+            exit 1
+          fi
+          (cd ./artifact/firmware && sha256sum * > sha256sums && cat sha256sums)
+
       # 编译失败/超时护栏触发时显式保存缓存：actions/cache 的 post 保存
       # 在 job 被取消时被跳过，冷缓存永远存不下来。key 带 warm 后缀，
       # 仍匹配 restore-keys 前缀，下一轮自动取最新一份。dl 两机型内容
       # 相同，key 只带 lede hash，先存的赢、后存的报错跳过。
+      # 放在打包之后：编译成功但打包失败时 failure() 同样成立，缓存照样
+      # 保存（2027-01-01 RE-SS-01 编译 265 分钟成功、打包失败，缓存没存
+      # 下来只能整轮重编的教训）。编译失败时打包步骤被跳过、这里照常执行。
       - name: 保存编译缓存（IPQ60xx 失败时）
         if: failure() && contains(env.DEVICE_MODEL, 'IPQ60xx')
         continue-on-error: true
@@ -290,20 +315,6 @@ jobs:
         with:
           path: dl
           key: ${{ runner.os }}-build-cache-openwrt-dl-${{ hashFiles('**/feeds.conf.default') }}-warm${{ steps.set-prefix.outputs.lede_hash }}
-
-      - name: 整理打包文件
-        run: |
-          mkdir -p ./artifact/package
-          mkdir -p ./artifact/buildinfo
-          mkdir -p ./artifact/firmware
-          rm -rf $(find ./bin/targets/ -type d -name "packages")
-          cp -rf $(find ./bin/packages/ -type f -name "*.ipk") ./artifact/package/
-          cp -rf $(find ./bin/targets/ -type f -name "*.buildinfo" -o -name "*.manifest") ./artifact/buildinfo/
-          # 收集固件镜像到 firmware 目录（用于 Release 上传）
-          cp -rf $(find ./bin/targets/ -type f -name "*.img.gz" -o -name "*.bin" -o -name "*.img" -o -name "*.ubi") ./artifact/firmware/ 2>/dev/null || true
-          cp -rf $(find ./bin/targets/ -type f -name "*.manifest") ./artifact/firmware/ 2>/dev/null || true
-          # OTA 校验门禁：Release 必须带 sha256sums，路由器下载后先验哈希才刷
-          (cd ./artifact/firmware && sha256sum * > sha256sums && cat sha256sums)
 
       - name: 生成 Release 标签
         id: tag
